@@ -28,9 +28,10 @@ jobs:
       - run: pip install -q numpy scipy scikit-learn h5py
       - if: inputs.setup == 'gprmax'
         run: |
-          pip install -q "cython<3" psutil terminaltables colorama tqdm jinja2 setuptools
-          git clone -q --depth 1 https://github.com/gprMax/gprMax.git /tmp/gprMax
-          cd /tmp/gprMax && python setup.py -q build && pip install -q --no-build-isolation .
+          pip install -q "numpy==1.26.4" "cython==0.29.37" "h5py==3.13.0" "scipy==1.17.1" psutil terminaltables colorama tqdm jinja2 setuptools
+          git clone -q https://github.com/gprMax/gprMax.git /tmp/gprMax
+          cd /tmp/gprMax && git checkout -q 368e7c16e38bf49c6a92608e8aa74efb3f35ece4
+          python setup.py -q build && pip install -q --no-build-isolation .
       - name: decrypt
         env:
           DATA_KEY: ${{ secrets.DATA_KEY }}
