@@ -95,6 +95,7 @@ class Ellipsoid:
     compliance: float = 0.6
     kind: str = 'clutter'
     yaw: float = 0.0
+    boost: float = 1.0
 
     @property
     def footprint_radius(self) -> float:
@@ -110,7 +111,7 @@ class Ellipsoid:
         g2 = gamma(self.eps, soil.eps) * (1 - g1 ** 2)
         c, s_ = (np.cos(self.yaw), np.sin(self.yaw))
         xy = np.column_stack([self.x + c * dx - s_ * dy, self.y + s_ * dx + c * dy])
-        return Scatterers(np.vstack([np.column_stack([xy, -z_top]), np.column_stack([xy, -z_bot])]), np.concatenate([np.full(k, g1), np.full(k, g2)]), np.full(2 * k, dA))
+        return Scatterers(np.vstack([np.column_stack([xy, -z_top]), np.column_stack([xy, -z_bot])]), np.concatenate([np.full(k, g1), np.full(k, g2)]) * self.boost, np.full(2 * k, dA))
 
 def vs50(x, y, depth) -> DiscMine:
     return DiscMine('VS-50', x, y, depth, radius=0.045, height=0.045, cav_radius=0.035, cav_top=0.008, cav_thick=0.006, f0=350.0, q=6.0, gain=8.0)

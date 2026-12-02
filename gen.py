@@ -39,12 +39,30 @@ for s in range(3):
     for k in ("vs50_frag", "pmn2_frag"):
         for d in ((0.02, 0.07), (0.07, 0.15)):
             DECOY_CELLS += [(s, k, d)] * 2
+CLUSTER_CELLS = []
+NF_CELLS = []
+for s in range(3):
+    for d in ((0.01, 0.05), (0.05, 0.10), (0.10, 0.20)):
+        CLUSTER_CELLS += [(s, "frag_cluster", d)] * 2
+        NF_CELLS += [(s, "nf_fragment", d)] * 2
 SETS = {"train": (500000, 3), "test": (600000, 2), "test2": (700000, 2), "test3": (800000, 6),
         "metal_train": (900000, 4), "test4": (1000000, 4), "tin_train": (1100000, 8), "test5": (2000000, 70),
-        "frag_train": (2100000, 4), "test6": (2200000, 10)}
+        "frag_train": (2100000, 4), "test6": (2200000, 10), "frag2_train": (2300000, 4), "test7": (2400000, 20)}
 LAYOUT = {"metal_train": [METAL_CELLS], "test4": [CELLS, METAL_CELLS], "tin_train": [TIN_CELLS],
           "test5": [CELLS + METAL_CELLS + TIN_CELLS], "frag_train": [FRAG_CELLS + DECOY_CELLS],
-          "test6": [CELLS + METAL_CELLS + TIN_CELLS + FRAG_CELLS * 3 + DECOY_CELLS * 2]}
+          "test6": [CELLS + METAL_CELLS + TIN_CELLS + FRAG_CELLS * 3 + DECOY_CELLS * 2],
+          "frag2_train": [FRAG_CELLS + DECOY_CELLS + CLUSTER_CELLS + NF_CELLS],
+          "test7": [CELLS + METAL_CELLS + TIN_CELLS + FRAG_CELLS * 2 + DECOY_CELLS * 2 + CLUSTER_CELLS * 2 + NF_CELLS * 2]}
+V9 = ("frag2_train", "test7")
+BOOST = {2.0: 0.8277, 5.0: 1.7902, 10.0: 1.7108}
+ACTIVE = [False]
+
+
+def boost(m):
+    if not (ACTIVE[0] and BOOST):
+        return 1.0
+    k = sorted(BOOST)
+    return float(np.interp(np.log(m), np.log(k), [BOOST[x] for x in k]))
 
 
 def cell(set_name, i):
@@ -61,6 +79,7 @@ def cell(set_name, i):
 def set_size(set_name):
     return sum(len(c) for c in LAYOUT.get(set_name, [CELLS])) * SETS[set_name][1]
 ZF = np.arange(0.01, 0.40, 0.001)
+NF = {"copper fragment": (8960.0, 1.0, 20.0), "aluminium fragment": (2700.0, 0.5, 10.0)}
 MINES = {"vs50", "pmn2", "tm62p3", "tm62m", "ozm", "vs50_frag", "pmn2_frag"}
 
 
@@ -69,7 +88,7 @@ def fragment(rng, x, y, depth):
     ba, ca = rng.uniform(0.3, 0.8), rng.uniform(0.15, 0.4)
     a = (m * 1e-3 / 7850.0 / (4.0 / 3.0 * np.pi * ba * ca)) ** (1.0 / 3.0)
     return scene.Ellipsoid("steel fragment", x, y, depth, a, a * ba, a * ca, 1e4, compliance=0.9,
-                           yaw=rng.uniform(0, np.pi))
+                           yaw=rng.uniform(0, np.pi), boost=boost(m))
 
 
 def make_object(kind, rng, depth):
@@ -89,6 +108,8 @@ def make_object(kind, rng, depth):
                               f0=None, compliance=0.9)
     if kind == "fragment":
         return fragment(rng, x, y, depth)
+    if kind == "nf_fragment":
+        return nf_fragment(rng, x, y, depth)
     if kind == "rock":
         a = rng.uniform(0.03, 0.06)
         return scene.Ellipsoid("rock", x, y, depth, a, a * rng.uniform(0.7, 1.0), a * rng.uniform(0.4, 0.7),
@@ -105,7 +126,24 @@ def make_object(kind, rng, depth):
     return scene.Ellipsoid("wet root", x, y, depth, 0.10, 0.015, 0.015, 20.0, compliance=0.9, yaw=yaw)
 
 
+def nf_fragment(rng, x, y, depth):
+    name = "copper fragment" if rng.uniform() < 0.5 else "aluminium fragment"
+    rho, lo, hi = NF[name]
+    m = 10 ** rng.uniform(np.log10(lo), np.log10(hi))
+    ba, ca = rng.uniform(0.3, 0.8), rng.uniform(0.15, 0.4)
+    a = (m * 1e-3 / rho / (4.0 / 3.0 * np.pi * ba * ca)) ** (1.0 / 3.0)
+    return scene.Ellipsoid(name, x, y, depth, a, a * ba, a * ca, 1e4, compliance=0.9, yaw=rng.uniform(0, np.pi),
+                           boost=boost(m))
+
+
 def make_targets(kind, rng, depth):
+    if kind == "frag_cluster":
+        x, y = rng.uniform(-0.03, 0.03, 2)
+        out = [fragment(rng, x, y, depth)]
+        for _ in range(int(rng.integers(2, 6))):
+            r, th = rng.uniform(0.02, 0.10), rng.uniform(0, 2 * np.pi)
+            out.append(fragment(rng, x + r * np.cos(th), y + r * np.sin(th), max(0.01, depth + rng.uniform(-0.02, 0.04))))
+        return out
     if not kind.endswith("_frag"):
         return [make_object(kind, rng, depth)]
     mine = make_object(kind[:-5], rng, depth)
@@ -123,6 +161,7 @@ def dwell(soil, targets, xy, seed, n):
 
 def one(args):
     i, set_name = args
+    ACTIVE[0] = set_name in V9
     base, _ = SETS[set_name]
     s, kind, (d0, d1) = cell(set_name, i)
     sname, soil0 = SOILS[s]
@@ -177,7 +216,7 @@ def one(args):
                dwell40=dwell(soil, targets, shp["center"], base + 8000 + i, 40),
                dwell80=dwell(soil, targets, shp["center"], base + 9000 + i, 80),
                dwell160=dwell(soil, targets, shp["center"], base + 9500 + i, 160))
-    if set_name in ("frag_train", "test6"):
+    if set_name in ("frag_train", "test6") + V9:
         row["targets"] = [dict(name=t.name, x=float(t.x), y=float(t.y), depth=float(t.depth)) for t in targets]
         row["alt"] = alt
         if alt is not None:
