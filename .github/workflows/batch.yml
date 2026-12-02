@@ -1,4 +1,5 @@
 name: batch
+run-name: batch ${{ inputs.set }} offset ${{ inputs.offset }}
 on:
   workflow_dispatch:
     inputs:
@@ -8,6 +9,8 @@ on:
         default: "20"
       offset:
         default: "0"
+      retention:
+        default: "3"
 permissions:
   contents: read
 jobs:
@@ -39,5 +42,5 @@ jobs:
         with:
           name: ${{ inputs.set }}-${{ inputs.offset }}-${{ matrix.shard }}
           path: out_*.enc
-          retention-days: 3
+          retention-days: ${{ inputs.retention }}
           if-no-files-found: warn

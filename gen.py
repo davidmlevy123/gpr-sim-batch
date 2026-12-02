@@ -47,18 +47,34 @@ for s in range(3):
         NF_CELLS += [(s, "nf_fragment", d)] * 2
 SETS = {"train": (500000, 3), "test": (600000, 2), "test2": (700000, 2), "test3": (800000, 6),
         "metal_train": (900000, 4), "test4": (1000000, 4), "tin_train": (1100000, 8), "test5": (2000000, 70),
-        "frag_train": (2100000, 4), "test6": (2200000, 10), "frag2_train": (2300000, 4), "test7": (2400000, 20)}
+        "frag_train": (2100000, 4), "test6": (2200000, 10), "frag2_train": (2300000, 4), "test7": (2400000, 20),
+        "train10": (2500000, 6), "test8": (2600000, 180)}
 LAYOUT = {"metal_train": [METAL_CELLS], "test4": [CELLS, METAL_CELLS], "tin_train": [TIN_CELLS],
           "test5": [CELLS + METAL_CELLS + TIN_CELLS], "frag_train": [FRAG_CELLS + DECOY_CELLS],
           "test6": [CELLS + METAL_CELLS + TIN_CELLS + FRAG_CELLS * 3 + DECOY_CELLS * 2],
           "frag2_train": [FRAG_CELLS + DECOY_CELLS + CLUSTER_CELLS + NF_CELLS],
           "test7": [CELLS + METAL_CELLS + TIN_CELLS + FRAG_CELLS * 2 + DECOY_CELLS * 2 + CLUSTER_CELLS * 2 + NF_CELLS * 2]}
 V9 = ("frag2_train", "test7")
+V10 = ("train10", "test8")
+for _n in V10:
+    LAYOUT[_n] = LAYOUT["test7"]
 BOOST = {2.0: 0.8277, 5.0: 1.7902, 10.0: 1.7108}
+BOOST10_DB = {(3.2, 0.05): {2.0: -1.852, 5.0: 7.868, 10.0: 4.772, 20.0: 4.452}, (3.2, 0.1): {2.0: -1.264, 5.0: 8.483, 10.0: 5.147, 20.0: 4.953}, (13.3, 0.05): {2.0: -0.846, 5.0: 3.529, 10.0: -0.379, 20.0: 1.009}, (13.3, 0.1): {2.0: -0.513, 5.0: 3.567, 10.0: -0.546, 20.0: 1.328}}
 ACTIVE = [False]
+CTX = {"eps": None}
 
 
-def boost(m):
+def boost(m, depth=None):
+    if ACTIVE[0] == "v10":
+        e0, e1 = 3.2, 13.3
+        w = float(np.clip((CTX["eps"] - e0) / (e1 - e0), 0.0, 1.0))
+        u = float(np.clip((depth - 0.05) / 0.05, 0.0, 1.0))
+        def at(eps, d):
+            t = BOOST10_DB[(eps, d)]
+            k = sorted(t)
+            return float(np.interp(np.log(m), np.log(k), [t[x] for x in k]))
+        db = ((1 - w) * ((1 - u) * at(e0, 0.05) + u * at(e0, 0.1)) + w * ((1 - u) * at(e1, 0.05) + u * at(e1, 0.1)))
+        return float(10 ** (db / 20))
     if not (ACTIVE[0] and BOOST):
         return 1.0
     k = sorted(BOOST)
@@ -88,7 +104,7 @@ def fragment(rng, x, y, depth):
     ba, ca = rng.uniform(0.3, 0.8), rng.uniform(0.15, 0.4)
     a = (m * 1e-3 / 7850.0 / (4.0 / 3.0 * np.pi * ba * ca)) ** (1.0 / 3.0)
     return scene.Ellipsoid("steel fragment", x, y, depth, a, a * ba, a * ca, 1e4, compliance=0.9,
-                           yaw=rng.uniform(0, np.pi), boost=boost(m))
+                           yaw=rng.uniform(0, np.pi), boost=boost(m, depth))
 
 
 def make_object(kind, rng, depth):
@@ -133,7 +149,7 @@ def nf_fragment(rng, x, y, depth):
     ba, ca = rng.uniform(0.3, 0.8), rng.uniform(0.15, 0.4)
     a = (m * 1e-3 / rho / (4.0 / 3.0 * np.pi * ba * ca)) ** (1.0 / 3.0)
     return scene.Ellipsoid(name, x, y, depth, a, a * ba, a * ca, 1e4, compliance=0.9, yaw=rng.uniform(0, np.pi),
-                           boost=boost(m))
+                           boost=boost(m, depth))
 
 
 def make_targets(kind, rng, depth):
@@ -161,10 +177,11 @@ def dwell(soil, targets, xy, seed, n):
 
 def one(args):
     i, set_name = args
-    ACTIVE[0] = set_name in V9
+    ACTIVE[0] = "v9" if set_name in V9 else ("v10" if set_name in V10 else False)
     base, _ = SETS[set_name]
     s, kind, (d0, d1) = cell(set_name, i)
     sname, soil0 = SOILS[s]
+    CTX["eps"] = soil0.eps
     soil = dataclasses.replace(soil0, alpha_exp=1.0)
     rng = np.random.default_rng(base + i)
     depth = float(rng.uniform(d0, d1))
@@ -216,7 +233,7 @@ def one(args):
                dwell40=dwell(soil, targets, shp["center"], base + 8000 + i, 40),
                dwell80=dwell(soil, targets, shp["center"], base + 9000 + i, 80),
                dwell160=dwell(soil, targets, shp["center"], base + 9500 + i, 160))
-    if set_name in ("frag_train", "test6") + V9:
+    if set_name in ("frag_train", "test6") + V9 + V10:
         row["targets"] = [dict(name=t.name, x=float(t.x), y=float(t.y), depth=float(t.depth)) for t in targets]
         row["alt"] = alt
         if alt is not None:
