@@ -1,0 +1,62 @@
+name: job
+on:
+  workflow_dispatch:
+    inputs:
+      bundle:
+        required: true
+      cmd:
+        required: true
+      args:
+        required: true
+      setup:
+        default: "none"
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        arg: ${{ fromJSON(inputs.args) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q numpy scipy scikit-learn h5py
+      - if: inputs.setup == 'gprmax'
+        run: |
+          pip install -q "cython<3" psutil terminaltables colorama tqdm jinja2 setuptools
+          git clone -q --depth 1 https://github.com/gprMax/gprMax.git /tmp/gprMax
+          cd /tmp/gprMax && python setup.py -q build && pip install -q --no-build-isolation .
+      - name: decrypt
+        env:
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+        run: |
+          mkdir -p work
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in jobs/${{ inputs.bundle }}.tar.gz.enc -pass env:DATA_KEY | tar xz -C work
+      - name: run
+        working-directory: work
+        env:
+          ARG: ${{ matrix.arg }}
+        run: |
+          mkdir -p out
+          bash -c "${{ inputs.cmd }}" > "out/$ARG.log" 2>&1 || (tail -40 "out/$ARG.log"; exit 1)
+          tail -5 "out/$ARG.log"
+      - name: encrypt
+        if: always()
+        env:
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+        run: |
+          if [ -d work/out ]; then
+            tar czf - -C work out | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -out out_${{ matrix.arg }}.enc -pass env:DATA_KEY
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.bundle }}-${{ matrix.arg }}
+          path: out_*.enc
+          retention-days: 3
+          if-no-files-found: warn
